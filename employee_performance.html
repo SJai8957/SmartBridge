@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Employee Performance Analysis — ML (Client‑Side)</title>
+  <!-- Tailwind CSS (CDN build for quick prototyping) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- TensorFlow.js for in-browser ML -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+  <!-- PapaParse for CSV parsing -->
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <!-- Plotly for charts -->
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    /* Mobile-First tweaks */
+    html, body { height: 100%; }
+    .card { @apply bg-white rounded-2xl shadow-md p-4 md:p-6; }
+    .pill { @apply inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-gray-100 text-gray-700 text-sm; }
+    .btn { @apply inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-2 font-semibold shadow-sm transition active:scale-[.98]; }
+    .btn-primary { @apply bg-indigo-600 text-white hover:bg-indigo-700; }
+    .btn-ghost { @apply bg-gray-100 text-gray-800 hover:bg-gray-200; }
+    .btn-danger { @apply bg-rose-600 text-white hover:bg-rose-700; }
+    .grid-auto { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
+    .scroll-x { overflow-x: auto; }
+    .table { @apply w-full text-sm; border-collapse: collapse; }
+    .table th, .table td { @apply border-b border-gray-200 px-3 py-2 text-left; }
+    .badge { @apply inline-block rounded-full bg-indigo-100 text-indigo-700 text-xs font-semibold px-2 py-1; }
+  </style>
+</head>
+<body class="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100 text-gray-900">
+  <header class="sticky top-0 z-10 bg-white/80 backdrop-blur border-b border-gray-200">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3 justify-between">
+      <div class="flex items-center gap-3">
+        <div class="h-10 w-10 rounded-2xl bg-indigo-600 flex items-center justify-center text-white font-bold">EP</div>
+        <div>
+          <h1 class="text-lg md:text-xl font-bold">Employee Performance Analysis</h1>
+          <p class="text-xs md:text-sm text-gray-600">Runs fully offline · Works on phone, tablet, and desktop</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnExport" class="btn btn-ghost" title="Export current results JSON">
+          <span class="i" data-lucide="download"></span>
+          Export Results
+        </button>
+        <a href="#docs" class="btn btn-ghost" title="Scroll to quick guide">
+          <span class="i" data-lucide="book-open"></span>
+          Guide
+        </a>
+        <a class="btn btn-primary" href="#train">
+          <span class="i" data-lucide="rocket"></span>
+          Train Model
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto p-4 md:p-6 space-y-6">
+    <!-- 1. Upload & Dataset Preview -->
+    <section class="card" id="data">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-semibold">1) Load Dataset (CSV)</h2>
+        <span class="badge">Client-side only</span>
+      </div>
+      <div class="grid-auto">
+        <div>
+          <label class="block text-sm font-medium mb-2">Choose CSV file</label>
+          <input id="fileInput" type="file" accept=".csv" class="block w-full text-sm file:mr-4 file:rounded-xl file:border-0 file:bg-indigo-50 file:px-4 file:py-2 file:text-indigo-700 hover:file:bg-indigo-100" />
+          <p class="text-xs text-gray-600 mt-2">The file never leaves your device. Use any HR/employee performance CSV with a target column (e.g., <em>PerformanceRating</em>).</p>
+        </div>
+        <div>
+          <label class="block text-sm font-medium mb-2">Or try sample data</label>
+          <div class="flex flex-wrap gap-2">
+            <button id="btnLoadSample" class="btn btn-ghost"><span class="i" data-lucide="sparkles"></span>Load Sample</button>
+            <button id="btnClear" class="btn btn-danger"><span class="i" data-lucide="trash-2"></span>Clear</button>
+          </div>
+          <p class="text-xs text-gray-600 mt-2">Sample includes columns like <em>YearsExperience, TrainingHours, ProjectsCompleted, SatisfactionLevel</em> and a 3-class label.</p>
+        </div>
+      </div>
+
+      <div class="mt-6 grid-auto">
+        <div class="card">
+          <h3 class="font-semibold mb-3">Column Settings</h3>
+          <div class="grid md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-sm mb-2">Target column</label>
+              <select id="targetSelect" class="w-full border rounded-xl px-3 py-2"></select>
+            </div>
+            <div>
+              <label class="block text-sm mb-2">Feature columns (auto-detected numeric/categorical)</label>
+              <div id="featureContainer" class="flex flex-wrap gap-2"></div>
+            </div>
+          </div>
+          <div class="grid md:grid-cols-3 gap-4 mt-4">
+            <div>
+              <label class="block text-sm mb-1">Test Split: <span id="splitLabel">30%</span></label>
+              <input id="split" type="range" min="10" max="50" value="30" class="w-full" />
+            </div>
+            <div>
+              <label class="block text-sm mb-1">Normalize numeric features</label>
+              <input id="chkScale" type="checkbox" class="mr-2 align-middle" checked/> <span class="text-sm">Standard Scaling (z-score)</span>
+            </div>
+            <div>
+              <label class="block text-sm mb-1">Balance classes (simple upsample)</label>
+              <input id="chkBalance" type="checkbox" class="mr-2 align-middle"/> <span class="text-sm">For imbalanced labels</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card scroll-x">
+          <h3 class="font-semibold mb-3">Preview (first 100 rows)</h3>
+          <table class="table" id="previewTable"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Train -->
+    <section class="card" id="train">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-semibold">2) Train & Evaluate</h2>
+        <span class="pill"><span class="i" data-lucide="cpu"></span> Model: MLP Classifier (tf.js)</span>
+      </div>
+
+      <div class="grid-auto items-end">
+        <div>
+          <label class="block text-sm mb-2">Hidden Layers</label>
+          <input id="layers" type="text" value="32,16" class="w-full border rounded-xl px-3 py-2" />
+          <p class="text-xs text-gray-600 mt-1">Comma-separated neurons per layer. Example: <code>64,32</code></p>
+        </div>
+        <div>
+          <label class="block text-sm mb-2">Epochs</label>
+          <input id="epochs" type="number" value="50" min="5" max="500" class="w-full border rounded-xl px-3 py-2" />
+        </div>
+        <div>
+          <label class="block text-sm mb-2">Batch Size</label>
+          <input id="batch" type="number" value="16" min="8" max="256" class="w-full border rounded-xl px-3 py-2" />
+        </div>
+        <div>
+          <label class="block text-sm mb-2">Learning Rate</label>
+          <input id="lr" type="number" value="0.01" step="0.001" class="w-full border rounded-xl px-3 py-2" />
+        </div>
+        <div class="flex gap-2">
+          <button id="btnTrain" class="btn btn-primary"><span class="i" data-lucide="rocket"></span>Train</button>
+          <button id="btnStop" class="btn btn-ghost" disabled><span class="i" data-lucide="square"></span>Stop</button>
+        </div>
+      </div>
+
+      <div class="grid-auto mt-6">
+        <div class="card">
+          <h3 class="font-semibold mb-3">Training Progress</h3>
+          <div id="lossChart" class="w-full" style="height:260px"></div>
+          <p id="status" class="text-sm text-gray-700 mt-2">Status: Idle</p>
+        </div>
+        <div class="card">
+          <h3 class="font-semibold mb-3">Evaluation (Test Set)</h3>
+          <div class="grid md:grid-cols-2 gap-4">
+            <div>
+              <ul id="metrics" class="text-sm space-y-1"></ul>
+              <div id="rocChart" class="w-full mt-4" style="height:220px; display:none;"></div>
+            </div>
+            <div>
+              <div id="cmChart" class="w-full" style="height:260px"></div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h3 class="font-semibold mb-3">Permutation Feature Importance</h3>
+          <div id="fiChart" class="w-full" style="height:260px"></div>
+          <p class="text-xs text-gray-600 mt-2">Computed by shuffling each feature and measuring accuracy drop. Works best on small datasets.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Predict -->
+    <section class="card" id="predict">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-semibold">3) Predict Single Employee</h2>
+        <span class="badge">Demo form auto-builds from features</span>
+      </div>
+      <div id="predictForm" class="grid-auto"></div>
+      <div class="mt-4 flex gap-2">
+        <button id="btnPredict" class="btn btn-primary"><span class="i" data-lucide="wand-2"></span>Predict</button>
+        <div id="predOut" class="pill hidden"></div>
+      </div>
+    </section>
+
+    <!-- 4. Docs -->
+    <section class="card" id="docs">
+      <h2 class="text-xl font-semibold mb-3">Quick Guide</h2>
+      <ol class="list-decimal ml-5 space-y-2 text-sm text-gray-800">
+        <li>Load your CSV or click <strong>Load Sample</strong>.</li>
+        <li>Select the <strong>target column</strong> and keep default features or adjust.</li>
+        <li>Set options like <strong>Test Split</strong>, scaling, and class balancing (optional).</li>
+        <li>Pick hidden layers, epochs, and hit <strong>Train</strong>. Watch the loss curve.</li>
+        <li>Check <strong>metrics</strong>, <strong>confusion matrix</strong>, <strong>ROC</strong> (binary), and <strong>feature importance</strong>.</li>
+        <li>Use <strong>Predict</strong> to test a single employee record.</li>
+        <li>Click <strong>Export Results</strong> to save a JSON snapshot for your report.</li>
+      </ol>
+      <p class="text-xs text-gray-600 mt-3">Tip: Keep your dataset small/moderate (≤ 5–10k rows) for mobile devices. All computation happens locally in the browser.</p>
+    </section>
+  </main>
+
+  <footer class="max-w-6xl mx-auto px-4 py-10 text-xs text-gray-500">
+    Built for coursework by <span class="font-semibold">Sahil Jaiswal</span>. No data leaves your device.
+  </footer>
+
+  <script>
+    // --- Icon init ---
+    window.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+    });
+
+    // --- Global state ---
+    let rawData = [];            // array of objects
+    let columns = [];            // column names
+    let targetCol = null;        // selected target
+    let featureCols = [];        // selected features
+    let encoders = {};           // { col: {cat -> index} }
+    let scalers = {};            // { col: {mean, std} }
+    let labelEncoder = {};       // { label -> index }
+    let labelDecoder = {};       // { index -> label }
+    let model = null;            // tf.Model
+    let stopRequested = false;
+    let lastResults = {};        // for export
+
+    const $ = (sel) => document.querySelector(sel);
+    const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+    // Utility: shuffle & split
+    function trainTestSplit(arr, testPct) {
+      const a = [...arr];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      const testSize = Math.floor((testPct / 100) * a.length);
+      return { test: a.slice(0, testSize), train: a.slice(testSize) };
+    }
+
+    function inferColumns(data) {
+      columns = Object.keys(data[0] || {});
+      // populate UI
+      const targetSel = $('#targetSelect');
+      targetSel.innerHTML = columns.map(c => `<option value="${c}">${c}</option>`).join('');
+      targetCol = columns[columns.length - 1] || null;
+      targetSel.value = targetCol;
+      renderFeatureChips();
+      buildPredictForm();
+    }
+
+    function renderFeatureChips() {
+      const cont = $('#featureContainer');
+      cont.innerHTML = '';
+      featureCols = columns.filter(c => c !== targetCol);
+      featureCols.forEach(c => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'pill';
+        chip.textContent = c;
+        chip.dataset.active = '1';
+        chip.addEventListener('click', () => {
+          chip.dataset.active = chip.dataset.active === '1' ? '0' : '1';
+          chip.classList.toggle('bg-gray-300');
+          featureCols = featureCols.filter(f => f !== c);
+          if (chip.dataset.active === '1') featureCols.push(c); else featureCols = featureCols.filter(f => f !== c);
+          // ensure uniqueness
+          featureCols = Array.from(new Set(featureCols));
+        });
+        cont.appendChild(chip);
+      });
+    }
+
+    function updateSplitLabel() {
+      $('#splitLabel').textContent = `${$('#split').value}%`;
+    }
+
+    // --- CSV Loading ---
+    function loadCSVFromText(text) {
+      const parsed = Papa.parse(text, { header: true, dynamicTyping: true, skipEmptyLines: true });
+      rawData = parsed.data.filter(row => Object.values(row).some(v => v !== null && v !== ''));
+      if (!rawData.length) return alert('CSV appears empty.');
+      inferColumns(rawData);
+      renderPreview(rawData.slice(0, 100));
+    }
+
+    function renderPreview(rows) {
+      const table = $('#previewTable');
+      table.innerHTML = '';
+      if (rows.length === 0) return;
+      const thead = `<thead><tr>${Object.keys(rows[0]).map(c => `<th>${c}</th>`).join('')}</tr></thead>`;
+      const tbody = `<tbody>${rows.map(r => `<tr>${Object.values(r).map(v => `<td>${v}</td>`).join('')}</tr>`).join('')}</tbody>`;
+      table.innerHTML = thead + tbody;
+    }
+
+    // Sample CSV
+    const SAMPLE_CSV = `EmployeeID,YearsExperience,TrainingHours,ProjectsCompleted,SatisfactionLevel,Department,Education,PerformanceRating\n` +
+      Array.from({length: 400}).map((_,i)=>{
+        const yrs = Math.floor(Math.random()*21);
+        const tr = Math.floor(Math.random()*91)+10;
+        const pr = Math.floor(Math.random()*10)+1;
+        const sat = (Math.random()*0.8+0.1).toFixed(2);
+        const dept = ['Sales','HR','IT','Finance','Ops'][Math.floor(Math.random()*5)];
+        const edu = ['Graduate','Postgraduate','PhD'][Math.floor(Math.random()*3)];
+        // simple rule to synthesize label
+        const score = yrs*0.3 + pr*0.5 + tr*0.05 + parseFloat(sat)*3 + (dept==='IT'?0.6:0) + (edu==='PhD'?0.4:0);
+        const label = score>12? 'High' : (score>7? 'Average':'Low');
+        return `${1000+i},${yrs},${tr},${pr},${sat},${dept},${edu},${label}`;
+      }).join('\n');
+
+    // --- Encoding & Scaling ---
+    function fitEncoders(data, features, target) {
+      encoders = {}; labelEncoder = {}; labelDecoder = {};
+      // label
+      const labels = Array.from(new Set(data.map(r => r[target])));
+      labels.forEach((l,idx)=>{ labelEncoder[l]=idx; labelDecoder[idx]=l; });
+      // features: we will one-hot encode strings, keep numbers as is
+      for (const col of features) {
+        const vals = Array.from(new Set(data.map(r => r[col])));
+        if (typeof data[0][col] === 'string') {
+          encoders[col] = {};
+          vals.forEach((v,idx)=>{ encoders[col][v]=idx; });
+        }
+      }
+    }
+
+    function transformRow(row, features) {
+      const out = [];
+      for (const col of features) {
+        const v = row[col];
+        if (encoders[col]) {
+          // one-hot
+          const size = Object.keys(encoders[col]).length;
+          const vec = new Array(size).fill(0);
+          const idx = encoders[col][v];
+          if (idx !== undefined) vec[idx]=1;
+          out.push(...vec);
+        } else {
+          const val = typeof v === 'number' ? v : parseFloat(v);
+          const s = scalers[col];
+          if (s) out.push((val - s.mean) / (s.std || 1)); else out.push(val);
+        }
+      }
+      return out.map(x => (Number.isFinite(x) ? x : 0));
+    }
+
+    function fitScalers(data, features) {
+      scalers = {};
+      const scale = $('#chkScale').checked;
+      if (!scale) return;
+      for (const col of features) {
+        if (!encoders[col]) {
+          const vals = data.map(r => +r[col]).filter(n => Number.isFinite(n));
+          const mean = vals.reduce((a,b)=>a+b,0)/(vals.length||1);
+          const std = Math.sqrt(vals.reduce((a,b)=>a+(b-mean)**2,0)/(Math.max(vals.length-1,1)));
+          scalers[col] = { mean, std };
+        }
+      }
+    }
+
+    function oneHotSize(features) {
+      let n=0;
+      for (const col of features) {
+        if (encoders[col]) n += Object.keys(encoders[col]).length; else n += 1;
+      }
+      return n;
+    }
+
+    // Simple upsample to balance classes
+    function balanceData(data, target) {
+      const byLabel = {};
+      data.forEach(r => { const y=r[target]; (byLabel[y] ||= []).push(r); });
+      const maxCount = Math.max(...Object.values(byLabel).map(a=>a.length));
+      const out = [];
+      for (const k in byLabel) {
+        const arr = byLabel[k];
+        for (let i=0;i<maxCount;i++) out.push(arr[i % arr.length]);
+      }
+      return out;
+    }
+
+    // --- Train ---
+    async function train() {
+      if (!rawData.length) return alert('Load a dataset first.');
+      targetCol = $('#targetSelect').value;
+      featureCols = $$('#featureContainer .pill').filter(el => el.dataset.active==='1').map(el => el.textContent);
+      if (!targetCol || featureCols.length===0) return alert('Select target and at least one feature.');
+
+      let data = rawData.map(r=>({...r}));
+      if ($('#chkBalance').checked) data = balanceData(data, targetCol);
+
+      fitEncoders(data, featureCols, targetCol);
+      fitScalers(data, featureCols);
+
+      const tSplit = +$('#split').value; updateSplitLabel();
+      const {train:trainRows, test:testRows} = trainTestSplit(data, tSplit);
+
+      // Build tensors
+      const Xtrain = tf.tensor2d(trainRows.map(r=>transformRow(r, featureCols)), [trainRows.length, oneHotSize(featureCols)]);
+      const yIdxTrain = trainRows.map(r => labelEncoder[r[targetCol]]);
+      const numClasses = Object.keys(labelEncoder).length;
+      const ytrain = tf.oneHot(tf.tensor1d(yIdxTrain, 'int32'), numClasses);
+
+      const Xtest = tf.tensor2d(testRows.map(r=>transformRow(r, featureCols)), [testRows.length, oneHotSize(featureCols)]);
+      const yIdxTest = testRows.map(r => labelEncoder[r[targetCol]]);
+      const ytest = tf.tensor1d(yIdxTest, 'int32');
+
+      // Build model
+      const lr = parseFloat($('#lr').value) || 0.01;
+      const layers = $('#layers').value.split(',').map(s=>parseInt(s.trim())).filter(n=>n>0);
+
+      if (model) model.dispose();
+      model = tf.sequential();
+      // input layer
+      if (layers.length===0) layers.push(32,16);
+      model.add(tf.layers.dense({ units: layers[0], activation: 'relu', inputShape: [Xtrain.shape[1]] }));
+      for (let i=1;i<layers.length;i++) model.add(tf.layers.dense({ units: layers[i], activation: 'relu' }));
+      model.add(tf.layers.dense({ units: numClasses, activation: numClasses===1?'sigmoid':'softmax' }));
+
+      const optimizer = tf.train.adam(lr);
+      model.compile({ optimizer, loss: numClasses>1? 'categoricalCrossentropy':'binaryCrossentropy', metrics: ['accuracy'] });
+
+      // Train
+      stopRequested = false;
+      $('#btnStop').disabled = false;
+      $('#status').textContent = 'Status: Training...';
+      const epochs = parseInt($('#epochs').value)||50;
+      const batch = parseInt($('#batch').value)||16;
+
+      const losses = [];
+      await model.fit(Xtrain, ytrain, {
+        epochs, batchSize: batch, shuffle: true,
+        callbacks: {
+          onEpochEnd: async (epoch, logs) => {
+            losses.push({epoch: epoch+1, loss: logs.loss, acc: logs.acc ?? logs.accuracy});
+            plotLoss(losses);
+            $('#status').textContent = `Epoch ${epoch+1}/${epochs} · loss ${logs.loss.toFixed(4)} · acc ${(logs.acc ?? logs.accuracy).toFixed(4)}`;
+            await tf.nextFrame();
+            if (stopRequested) return 'stop';
+          },
+          onTrainEnd: () => { $('#status').textContent = 'Status: Training complete'; $('#btnStop').disabled = true; }
+        }
+      });
+
+      // Evaluate
+      const probs = model.predict(Xtest);
+      const probsArr = await probs.array();
+      const yPredIdx = probsArr.map(row => row.indexOf(Math.max(...row)));
+
+      const metrics = computeMetrics(yIdxTest, yPredIdx, probsArr, numClasses);
+      renderMetrics(metrics, Object.keys(labelEncoder));
+      plotConfusionMatrix(metrics.cm, Object.keys(labelEncoder));
+      if (numClasses===2) plotROC(metrics.roc);
+      else $('#rocChart').style.display = 'none';
+
+      // Permutation Feature Importance
+      const fi = await permutationImportance(model, testRows, featureCols, targetCol, yIdxTest, probsArr, numClasses);
+      plotFeatureImportance(fi);
+
+      // Build predict form
+      buildPredictForm();
+
+      // Save results for export
+      lastResults = { timestamp: new Date().toISOString(), targetCol, featureCols, metrics, fi };
+
+      // Cleanup
+      Xtrain.dispose(); ytrain.dispose(); Xtest.dispose(); ytest.dispose(); probs.dispose();
+    }
+
+    function computeMetrics(yTrue, yPred, probs, K) {
+      const n = yTrue.length;
+      // Confusion matrix KxK
+      const cm = Array.from({length:K},()=>Array.from({length:K},()=>0));
+      for (let i=0;i<n;i++) cm[yTrue[i]][yPred[i]]++;
+
+      // per-class precision, recall, f1
+      const prec=[], rec=[], f1=[];
+      for (let k=0;k<K;k++){
+        let tp=cm[k][k];
+        let fp=0, fn=0;
+        for (let j=0;j<K;j++){ if (j!==k){ fp+=cm[j][k]; fn+=cm[k][j]; } }
+        const precision = tp/(tp+fp||1);
+        const recall = tp/(tp+fn||1);
+        const f1k = 2*precision*recall/(precision+recall||1);
+        prec.push(precision); rec.push(recall); f1.push(f1k);
+      }
+      const accuracy = yTrue.filter((y,i)=>y===yPred[i]).length / (n||1);
+
+      // ROC (binary only)
+      let roc = null;
+      if (K===2) {
+        const scores = probs.map(p => p[1]);
+        roc = computeROC(yTrue, scores);
+      }
+      return { accuracy, precision:prec, recall:rec, f1, cm, roc };
+    }
+
+    function computeROC(yTrue, scores) {
+      // Basic ROC by threshold sweep
+      const pairs = scores.map((s,i)=>({s, y:yTrue[i]})).sort((a,b)=>b.s-a.s);
+      const P = pairs.filter(p=>p.y===1).length; const N = pairs.length - P;
+      let tp=0, fp=0; let lastS = Infinity; const roc=[[0,0]];
+      for (const {s,y} of pairs){
+        if (s!==lastS) { roc.push([fp/N, tp/P]); lastS=s; }
+        if (y===1) tp++; else fp++;
+      }
+      roc.push([1,1]);
+      return roc;
+    }
+
+    async function permutationImportance(model, testRows, features, target, yTrueIdx, baseProbs, K) {
+      // baseline accuracy
+      const basePred = baseProbs.map(row=> row.indexOf(Math.max(...row)) );
+      const baseAcc = yTrueIdx.filter((y,i)=>y===basePred[i]).length / (yTrueIdx.length || 1);
+
+      const drops = [];
+      for (const f of features) {
+        // copy & shuffle one column
+        const shuffled = testRows.map(r=>({...r}));
+        for (let i=shuffled.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); const tmp=shuffled[i][f]; shuffled[i][f]=shuffled[j][f]; shuffled[j][f]=tmp; }
+        const Xs = tf.tensor2d(shuffled.map(r=>transformRow(r, features)), [shuffled.length, oneHotSize(features)]);
+        const probs = model.predict(Xs); const arr = await probs.array();
+        const pred = arr.map(row=> row.indexOf(Math.max(...row)) );
+        const acc = yTrueIdx.filter((y,i)=>y===pred[i]).length / (yTrueIdx.length || 1);
+        drops.push({ feature:f, importance: Math.max(0, baseAcc - acc) });
+        Xs.dispose(); probs.dispose();
+        await tf.nextFrame();
+      }
+      drops.sort((a,b)=>b.importance-a.importance);
+      return drops;
+    }
+
+    // --- Plots ---
+    function plotLoss(losses){
+      const x = losses.map(o=>o.epoch);
+      const y = losses.map(o=>o.loss);
+      Plotly.newPlot('lossChart', [{ x, y, mode:'lines+markers', name:'loss' }], { margin:{t:10,r:10,l:30,b:30}, yaxis:{title:'Loss'}, xaxis:{title:'Epoch'} }, {displayModeBar:false, responsive:true});
+    }
+
+    function plotConfusionMatrix(cm, labels){
+      Plotly.newPlot('cmChart', [{ z: cm, type: 'heatmap', x: labels, y: labels, hoverongaps: false }], { margin:{t:10,r:10,l:40,b:40}, xaxis:{title:'Predicted'}, yaxis:{title:'Actual'} }, {displayModeBar:false, responsive:true});
+    }
+
+    function plotROC(roc){
+      $('#rocChart').style.display='block';
+      const x = roc.map(p=>p[0]); const y = roc.map(p=>p[1]);
+      Plotly.newPlot('rocChart', [{ x, y, mode:'lines', name:'ROC' }], { margin:{t:10,r:10,l:40,b:40}, xaxis:{title:'FPR'}, yaxis:{title:'TPR'} }, {displayModeBar:false, responsive:true});
+    }
+
+    function plotFeatureImportance(arr){
+      const x = arr.map(o=>o.feature);
+      const y = arr.map(o=>o.importance);
+      Plotly.newPlot('fiChart', [{ x, y, type:'bar' }], { margin:{t:10,r:10,l:40,b:40}, yaxis:{title:'Accuracy drop when shuffled'} }, {displayModeBar:false, responsive:true});
+    }
+
+    // --- Predict Form ---
+    function buildPredictForm(){
+      const wrap = $('#predictForm');
+      wrap.innerHTML='';
+      const feats = columns.filter(c=>c!==$('#targetSelect').value);
+      feats.forEach(col=>{
+        const sampleVal = rawData[0]?.[col];
+        const isNum = typeof sampleVal === 'number';
+        const div = document.createElement('div');
+        div.innerHTML = `
+          <label class="block text-sm mb-2">${col}</label>
+          ${ encoders[col] ?
+            `<select data-col="${col}" class="w-full border rounded-xl px-3 py-2">${Object.keys(encoders[col]||{}).map(v=>`<option value="${v}">${v}</option>`).join('')}</select>` :
+            `<input data-col="${col}" type="number" step="any" value="${Number.isFinite(sampleVal)?sampleVal:0}" class="w-full border rounded-xl px-3 py-2" />`
+          }
+        `;
+        wrap.appendChild(div);
+      });
+    }
+
+    async function doPredict(){
+      if (!model) return alert('Train a model first.');
+      const feats = columns.filter(c=>c!==$('#targetSelect').value);
+      const row = {};
+      $$('#predictForm [data-col]').forEach(inp=>{ row[inp.dataset.col] = encoders[inp.dataset.col]? inp.value : parseFloat(inp.value); });
+      const X = tf.tensor2d([transformRow(row, feats)], [1, oneHotSize(feats)]);
+      const probs = model.predict(X); const arr = await probs.array();
+      const idx = arr[0].indexOf(Math.max(...arr[0]));
+      const label = labelDecoder[idx] ?? idx;
+      $('#predOut').classList.remove('hidden');
+      $('#predOut').textContent = `Prediction: ${label} (${arr[0].map((p,i)=>`${labelDecoder[i]}=${(p*100).toFixed(1)}%`).join(' | ')})`;
+      X.dispose(); probs.dispose();
+    }
+
+    // --- Export ---
+    function exportJSON(){
+      const blob = new Blob([JSON.stringify(lastResults, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'employee_performance_results.json'; a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // --- Events ---
+    $('#fileInput').addEventListener('change', (e)=>{
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev)=> loadCSVFromText(ev.target.result);
+      reader.readAsText(file);
+    });
+
+    $('#btnLoadSample').addEventListener('click', ()=> loadCSVFromText(SAMPLE_CSV));
+    $('#btnClear').addEventListener('click', ()=> { rawData=[]; columns=[]; $('#previewTable').innerHTML=''; $('#featureContainer').innerHTML=''; $('#targetSelect').innerHTML=''; $('#status').textContent='Status: Idle'; });
+
+    $('#targetSelect').addEventListener('change', ()=>{ targetCol = $('#targetSelect').value; renderFeatureChips(); buildPredictForm(); });
+    $('#split').addEventListener('input', updateSplitLabel);
+
+    $('#btnTrain').addEventListener('click', train);
+    $('#btnStop').addEventListener('click', ()=>{ stopRequested=true; $('#btnStop').disabled=true; $('#status').textContent='Status: Stopping after current epoch...'; });
+    $('#btnPredict').addEventListener('click', doPredict);
+
+    $('#btnExport').addEventListener('click', exportJSON);
+
+    // Initial UI
+    updateSplitLabel();
+  </script>
+</body>
+</html>
